@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+<title>ZŁOM-MET — Skup złomu</title>
+<meta name="theme-color" content="#b5642f" />
+<meta name="description" content="Skup złomu i metali kolorowych: przyjęcia, FPO, cennik, ewidencja i magazyn." />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="ZŁOM-MET" />
+<link rel="manifest" href="./manifest.webmanifest" />
+<link rel="icon" href="./icon-192.png" />
+<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+<style>
+  html, body { margin: 0; padding: 0; background: #eef0ec; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+  #root { min-height: 100vh; }
+  #boot { position: fixed; inset: 0; display: grid; place-items: center; background: #eef0ec; color: #6b7280; font-family: system-ui, sans-serif; z-index: 9999; }
+  #boot .t { font-weight: 800; font-size: 20px; letter-spacing: -.02em; color: #1b1f1b; }
+  #boot .s { font-size: 13px; margin-top: 8px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.3.1",
+    "react/jsx-runtime": "https://esm.sh/react@18.3.1/jsx-runtime",
+    "react-dom": "https://esm.sh/react-dom@18.3.1",
+    "react-dom/client": "https://esm.sh/react-dom@18.3.1/client?deps=react@18.3.1",
+    "lucide-react": "https://esm.sh/lucide-react@0.383.0?deps=react@18.3.1"
+  }
+}
+</script>
+</head>
+<body>
+<div id="root"></div>
+<div id="boot"><div style="text-align:center"><div class="t">ZŁOM-MET</div><div class="s">Ładowanie…</div></div></div>
+<script>
+  if ("serviceWorker" in navigator) { window.addEventListener("load", function () { navigator.serviceWorker.register("./sw.js").catch(function(){}); }); }
+  (function () { var n = 0; var iv = setInterval(function () { n++; var r = document.getElementById("root"); if ((r && r.childElementCount > 0) || n > 120) { var b = document.getElementById("boot"); if (b) b.remove(); clearInterval(iv); } }, 100); })();
+</script>
+<script type="module">
+import React, { useState, useEffect, useMemo } from "react";
+import { createRoot } from "react-dom/client";
+import { Scale, Recycle, Receipt, Banknote, Building2, User, Warehouse, Camera, ScanLine, Search, Plus, Coins, TrendingUp, FileText, ChevronLeft, Check, X, Trash2, Wallet, BadgeCheck, AlertTriangle, Settings, CreditCard, Printer } from "lucide-react";
+/* ─────────── storage ─────────── */
+const mem = new Map();
+const store = {
+    async get(k) {
+        try {
+            if (typeof window !== "undefined" && window.storage) {
+                const r = await Promise.race([
+                    Promise.resolve(window.storage.get(k)).catch(() => undefined),
+                    new Promise((res) => setTimeout(() => res(undefined), 800)),
+                ]);
+                if (r && r.value != null)
+                    return r.value;
+            }
+        }
+        catch (e) { }
+        try {
+            const v = localStorage.getItem(k);
+            if (v !== null)
+                return v;
+        }
+        catch (e) { }
+        return mem.has(k) ? mem.get(k) : null;
+    },
+    async set(k, v) {
+        try {
+            if (typeof window !== "undefined" && window.storage) {
+                await window.storage.set(k, v);
+                return;
+            }
+        }
+        catch (e) { }
+        try {
+            localStorage.setItem(k, v);
+            return;
+        }
+        catch (e) { }
+        mem.set(k, v);
+    },
+};
+const load = async (k, fb) => { const r = await store.get(k); if (r == null)
+    return fb; try {
+    return JSON.parse(r);
+}
+catch {
+    return fb;
+} };
+const save = (k, v) => store.set(k, JSON.stringify(v));
+/* ─────────── helpers ─────────── */
+const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
+const pad = (n) => String(n).padStart(2, "0");
+const now = () => new Date();
+const todayStr = () => { const d = now(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const pln = (n) => (Math.round((n + Number.EPSILON) * 100) / 100).toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " zł";
+const plnShort = (n) => Math.round(n).toLocaleString("pl-PL") + " zł";
+const kg = (n) => (Math.round(n * 10) / 10).toLocaleString("pl-PL", { maximumFractionDigits: 1 }) + " kg";
+const PL_MON = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"];
+const fmtTs = (ts) => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const fmtDate = (ts) => { const d = new Date(ts); return `${d.getDate()} ${PL_MON[d.getMonth()]} ${d.getFullYear()}`; };
+const fnorm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+/* ─────────── seed data ─────────── */
+const C = {
+    FE: { code: "17 04 05", label: "Żelazo i stal", color: "#6b7787" },
+    CU: { code: "17 04 01", label: "Miedź, brąz, mosiądz", color: "#c2703d" },
+    AL: { code: "17 04 02", label: "Aluminium", color: "#8aa2ad" },
+    PB: { code: "17 04 03", label: "Ołów", color: "#5a6470" },
+    ZN: { code: "17 04 04", label: "Cynk", color: "#7f8b97" },
+    SS: { code: "17 04 07", label: "Mieszaniny metali", color: "#3f7d8a" },
+    KAB: { code: "17 04 11", label: "Kable", color: "#b9542f" },
+    AKU: { code: "16 06 01", label: "Akumulatory ołowiowe", color: "#566" },
+    EL: { code: "16 02 14", label: "Zużyte urządzenia", color: "#7c6f9b" },
+};
+const seedMaterials = () => [
+    { id: "m_fe1", n: "Złom stalowy wsadowy", g: "FE", buy: 1.20, sell: 1.45, stock: 8420 },
+    { id: "m_fe2", n: "Złom ciężki (gruby)", g: "FE", buy: 1.35, sell: 1.60, stock: 5100 },
+    { id: "m_fe3", n: "Wióry stalowe", g: "FE", buy: 0.80, sell: 1.00, stock: 1240 },
+    { id: "m_fe4", n: "Żeliwo", g: "FE", buy: 1.30, sell: 1.55, stock: 980 },
+    { id: "m_fe5", n: "Blacha mieszana", g: "FE", buy: 1.00, sell: 1.25, stock: 2200 },
+    { id: "m_cu1", n: "Miedź błyszcząca (1A)", g: "CU", buy: 30.50, sell: 33.00, stock: 145 },
+    { id: "m_cu2", n: "Miedź mix", g: "CU", buy: 27.00, sell: 30.00, stock: 210 },
+    { id: "m_br1", n: "Mosiądz", g: "CU", buy: 18.00, sell: 21.00, stock: 175 },
+    { id: "m_br2", n: "Brąz", g: "CU", buy: 19.50, sell: 22.50, stock: 60 },
+    { id: "m_kab1", n: "Kable miedziane", g: "KAB", buy: 18.00, sell: 22.00, stock: 320 },
+    { id: "m_kab2", n: "Kable aluminiowe", g: "KAB", buy: 5.50, sell: 7.00, stock: 140 },
+    { id: "m_al1", n: "Aluminium twarde", g: "AL", buy: 6.00, sell: 7.50, stock: 640 },
+    { id: "m_al2", n: "Aluminium miękkie (profile)", g: "AL", buy: 7.00, sell: 8.50, stock: 410 },
+    { id: "m_al3", n: "Puszki aluminiowe", g: "AL", buy: 3.50, sell: 5.00, stock: 180 },
+    { id: "m_al4", n: "Felgi aluminiowe", g: "AL", buy: 7.50, sell: 9.00, stock: 95 },
+    { id: "m_alcu", n: "Chłodnice Al-Cu", g: "CU", buy: 12.00, sell: 14.50, stock: 70 },
+    { id: "m_pb1", n: "Ołów", g: "PB", buy: 6.50, sell: 8.00, stock: 130 },
+    { id: "m_zn1", n: "Cynk", g: "ZN", buy: 6.00, sell: 7.50, stock: 90 },
+    { id: "m_ss1", n: "Nierdzewka 18/8 (304)", g: "SS", buy: 5.50, sell: 7.00, stock: 240 },
+    { id: "m_ss2", n: "Nierdzewka magnetyczna", g: "SS", buy: 2.50, sell: 3.50, stock: 160 },
+    { id: "m_aku", n: "Akumulatory ołowiowe", g: "AKU", buy: 4.00, sell: 5.00, stock: 380 },
+    { id: "m_sil", n: "Silniki elektryczne", g: "EL", buy: 4.50, sell: 6.00, stock: 210 },
+];
+const matMap = (mats) => Object.fromEntries(mats.map((m) => [m.id, m]));
+const SEED_COMPANY = { name: "ZŁOM-MET Recykling", nip: "777-123-45-67", bdo: "000123456", addr: "ul. Hutnicza 14, 40-200 Katowice" };
+const seedTx = () => {
+    const t = todayStr();
+    const at = (h, m) => new Date(`${t}T${pad(h)}:${pad(m)}:00`).getTime();
+    return [
+        { id: uid(), no: "FPO/2026/06/0007", ts: at(13, 42), kind: "FPO", payment: "gotowka",
+            osoba: { imie: "Marek", nazwisko: "Kowalczyk", adres: "ul. Słoneczna 8, 41-200 Sosnowiec", dowod: "ABC456789" },
+            pos: [{ matId: "m_fe1", n: "Złom stalowy wsadowy", g: "FE", w: 340, price: 1.20 }, { matId: "m_al1", n: "Aluminium twarde", g: "AL", w: 22, price: 6.00 }] },
+        { id: uid(), no: "KPO/2026/06/0011", ts: at(12, 15), kind: "KPO", payment: "przelew",
+            firma: { nazwa: "Instal-Bud Sp. z o.o.", nip: "634-11-22-333" },
+            pos: [{ matId: "m_cu2", n: "Miedź mix", g: "CU", w: 64, price: 27.00 }, { matId: "m_kab1", n: "Kable miedziane", g: "KAB", w: 38, price: 18.00 }] },
+        { id: uid(), no: "FPO/2026/06/0006", ts: at(10, 58), kind: "FPO", payment: "blik",
+            osoba: { imie: "Anna", nazwisko: "Wiśniewska", adres: "ul. Polna 3, 40-100 Katowice", dowod: "DEF112233" },
+            pos: [{ matId: "m_aku", n: "Akumulatory ołowiowe", g: "AKU", w: 48, price: 4.00 }] },
+        { id: uid(), no: "FPO/2026/06/0005", ts: at(9, 30), kind: "FPO", payment: "gotowka",
+            osoba: { imie: "Tomasz", nazwisko: "Lewandowski", adres: "ul. Lipowa 22, 41-300 Dąbrowa Górnicza", dowod: "GHI778899" },
+            pos: [{ matId: "m_fe2", n: "Złom ciężki (gruby)", g: "FE", w: 510, price: 1.35 }, { matId: "m_ss1", n: "Nierdzewka 18/8 (304)", g: "SS", w: 12, price: 5.50 }] },
+    ];
+};
+const txTotal = (tx) => tx.pos.reduce((a, p) => a + p.w * p.price, 0);
+const txMass = (tx) => tx.pos.reduce((a, p) => a + p.w, 0);
+const supplierName = (tx) => tx.kind === "FPO" ? `${tx.osoba.imie} ${tx.osoba.nazwisko}` : tx.firma.nazwa;
+const PAY = { gotowka: { label: "Gotówka", icon: Banknote }, przelew: { label: "Przelew", icon: CreditCard }, blik: { label: "BLIK", icon: Wallet } };
+/* ─────────── UI atoms ─────────── */
+const Card = ({ children, style, onClick, pad = 16 }) => (React.createElement("div", { onClick: onClick, style: { background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 16, padding: pad, boxShadow: "0 1px 2px rgba(16,20,24,.04), 0 6px 20px -14px rgba(16,20,24,.25)", ...style } }, children));
+const Bar = ({ pct, color = "var(--copper)", h = 8, bg = "var(--track)" }) => (React.createElement("div", { style: { width: "100%", height: h, borderRadius: 99, background: bg, overflow: "hidden" } },
+    React.createElement("div", { style: { width: `${Math.min(100, Math.max(0, pct))}%`, height: "100%", borderRadius: 99, background: color, transition: "width .7s cubic-bezier(.2,.8,.2,1)" } })));
+const codeChip = (g) => (React.createElement("span", { style: { fontFamily: "var(--mono)", fontSize: 10.5, fontWeight: 700, color: C[g].color, background: C[g].color + "1a", borderRadius: 6, padding: "2px 6px", whiteSpace: "nowrap" } }, C[g].code));
+const iconBtn = { width: 40, height: 40, borderRadius: 11, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", display: "grid", placeItems: "center", cursor: "pointer", flexShrink: 0 };
+const inputStyle = { width: "100%", padding: "13px 14px", borderRadius: 12, border: "1px solid var(--line2)", background: "var(--surface)", color: "var(--text)", fontSize: 15.5, fontFamily: "var(--body)", outline: "none", boxSizing: "border-box" };
+const label = { fontSize: 12.5, color: "var(--muted)", fontWeight: 600, margin: "12px 0 6px", display: "block" };
+const btnCopper = { width: "100%", padding: "15px", borderRadius: 13, border: "none", cursor: "pointer", background: "linear-gradient(135deg, #c8743f, #a85829)", color: "#fff", fontWeight: 800, fontSize: 16, fontFamily: "var(--display)", letterSpacing: ".01em", boxShadow: "0 10px 22px -10px rgba(168,88,41,.7)", display: "flex", alignItems: "center", justifyContent: "center", gap: 9 };
+const btnGhost = { width: "100%", padding: "14px", borderRadius: 13, border: "1px solid var(--line2)", cursor: "pointer", background: "var(--surface)", color: "var(--text)", fontWeight: 700, fontSize: 15, fontFamily: "var(--display)" };
+const sectionTitle = { fontFamily: "var(--display)", fontSize: 12.5, fontWeight: 700, color: "var(--muted)", textTransform: "uppercase", letterSpacing: ".07em", margin: "22px 2px 11px" };
+function Sheet({ open, onClose, title, children }) {
+    if (!open)
+        return null;
+    return (React.createElement("div", { onClick: onClose, style: { position: "fixed", inset: 0, zIndex: 80, background: "rgba(20,24,28,.45)", backdropFilter: "blur(3px)", display: "flex", alignItems: "flex-end", justifyContent: "center", animation: "fade .2s ease" } },
+        React.createElement("div", { onClick: (e) => e.stopPropagation(), style: { width: "100%", maxWidth: 480, background: "var(--bg)", borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTop: "1px solid var(--line)", padding: "10px 18px 24px", animation: "slideUp .28s cubic-bezier(.2,.9,.2,1)", maxHeight: "86vh", overflowY: "auto" } },
+            React.createElement("div", { style: { width: 40, height: 4, borderRadius: 99, background: "var(--line2)", margin: "6px auto 14px" } }),
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 } },
+                React.createElement("h3", { style: { margin: 0, fontFamily: "var(--display)", fontSize: 19, fontWeight: 800 } }, title),
+                React.createElement("button", { onClick: onClose, style: iconBtn },
+                    React.createElement(X, { size: 18 }))),
+            children)));
+}
+/* ─────────── App ─────────── */
+function App() {
+    const [ready, setReady] = useState(false);
+    const [tab, setTab] = useState("home");
+    const [materials, setMaterials] = useState(seedMaterials);
+    const [tx, setTx] = useState(seedTx);
+    const [company, setCompany] = useState(SEED_COMPANY);
+    const [intakeOpen, setIntakeOpen] = useState(false);
+    const [viewDoc, setViewDoc] = useState(null);
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const [m, t, c] = await Promise.all([load("sk_mat_v1", null), load("sk_tx_v1", null), load("sk_co_v1", null)]);
+                if (cancelled)
+                    return;
+                if (m)
+                    setMaterials(m);
+                if (t)
+                    setTx(t);
+                else
+                    setTx(seedTx());
+                if (c)
+                    setCompany(c);
+            }
+            catch (e) { }
+            finally {
+                if (!cancelled)
+                    setReady(true);
+            }
+        })();
+        const safety = setTimeout(() => { if (!cancelled)
+            setReady(true); }, 1500);
+        return () => { cancelled = true; clearTimeout(safety); };
+    }, []);
+    useEffect(() => { if (ready)
+        save("sk_mat_v1", materials); }, [materials, ready]);
+    useEffect(() => { if (ready)
+        save("sk_tx_v1", tx); }, [tx, ready]);
+    useEffect(() => { if (ready)
+        save("sk_co_v1", company); }, [company, ready]);
+    const mm = useMemo(() => matMap(materials), [materials]);
+    const stock = useMemo(() => {
+        const s = {};
+        materials.forEach((m) => { s[m.id] = m.stock; });
+        tx.forEach((t) => t.pos.forEach((p) => { s[p.matId] = (s[p.matId] || 0) + p.w; }));
+        // subtract the seeded baseline double count: stock already includes base; tx are "new" intakes on top
+        return s;
+    }, [materials, tx]);
+    const nextNo = (kind) => {
+        const d = now();
+        const pre = `${kind}/${d.getFullYear()}/${pad(d.getMonth() + 1)}/`;
+        const n = tx.filter((t) => t.kind === kind).length + (kind === "FPO" ? 8 : 12);
+        return pre + pad(n).padStart(4, "0");
+    };
+    const commitIntake = (data) => {
+        const t = { id: uid(), no: nextNo(data.kind), ts: Date.now(), ...data };
+        setTx((p) => [t, ...p]);
+        return t;
+    };
+    if (!ready) {
+        return (React.createElement("div", { style: rootBase },
+            React.createElement("style", null, CSS),
+            React.createElement("div", { className: "sk-root", style: { minHeight: "100vh", display: "grid", placeItems: "center" } },
+                React.createElement("div", { style: { textAlign: "center" } },
+                    React.createElement("div", { style: { fontFamily: "var(--display)", fontWeight: 800, fontSize: 22, letterSpacing: "-.02em" } }, "Z\u0141OM-MET"),
+                    React.createElement("div", { style: { color: "var(--muted)", fontSize: 13, marginTop: 6 } }, "Wczytywanie\u2026")))));
+    }
+    const NAV = [
+        { id: "home", label: "Pulpit", icon: Scale },
+        { id: "tx", label: "Transakcje", icon: Receipt },
+        { id: "cennik", label: "Cennik", icon: Coins },
+        { id: "mag", label: "Magazyn", icon: Warehouse },
+    ];
+    return (React.createElement("div", { style: rootBase },
+        React.createElement("style", null, CSS),
+        React.createElement("div", { className: "sk-root", style: { minHeight: "100vh", maxWidth: 480, margin: "0 auto", position: "relative", paddingBottom: 150 } },
+            React.createElement("div", { key: tab, style: { animation: "fade .22s ease" } },
+                tab === "home" && React.createElement(Pulpit, { tx, mm, materials, stock, company, setCompany, openIntake: () => setIntakeOpen(true), setViewDoc, setTab }),
+                tab === "tx" && React.createElement(Transakcje, { tx, setViewDoc }),
+                tab === "cennik" && React.createElement(Cennik, { materials, setMaterials }),
+                tab === "mag" && React.createElement(Magazyn, { materials, stock })),
+            React.createElement("button", { onClick: () => setIntakeOpen(true), style: { position: "fixed", bottom: 80, left: "50%", transform: "translateX(-50%)", zIndex: 45, ...btnCopper, width: "auto", padding: "14px 22px", borderRadius: 99 } },
+                React.createElement(Plus, { size: 20, strokeWidth: 3 }),
+                " Nowe przyj\u0119cie"),
+            React.createElement("nav", { style: { position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 40, maxWidth: 480, margin: "0 auto", background: "rgba(255,255,255,.88)", backdropFilter: "blur(14px)", borderTop: "1px solid var(--line)", display: "grid", gridTemplateColumns: "repeat(4,1fr)", padding: "8px 4px calc(8px + env(safe-area-inset-bottom))" } }, NAV.map((n) => {
+                const Ic = n.icon;
+                const on = tab === n.id;
+                return (React.createElement("button", { key: n.id, onClick: () => setTab(n.id), style: { background: "none", border: "none", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 4, padding: "6px 0", color: on ? "var(--copper)" : "var(--faint)" } },
+                    React.createElement(Ic, { size: 21, strokeWidth: on ? 2.6 : 2 }),
+                    React.createElement("span", { style: { fontSize: 10.5, fontWeight: on ? 700 : 500 } }, n.label)));
+            })),
+            intakeOpen && React.createElement(Intake, { materials, mm, company, onClose: () => setIntakeOpen(false), commitIntake }),
+            viewDoc && React.createElement(DocOverlay, { tx: viewDoc, company: company, onClose: () => setViewDoc(null) }))));
+}
+/* ─────────── Pulpit ─────────── */
+function Pulpit({ tx, mm, materials, stock, company, setCompany, openIntake, setViewDoc, setTab }) {
+    const [setOpen, setSetOpen] = useState(false);
+    const t = todayStr();
+    const today = tx.filter((x) => new Date(x.ts).toISOString().slice(0, 10) === t || fmtDateKey(x.ts) === t);
+    const todayList = tx.filter((x) => fmtDateKey(x.ts) === t);
+    const paid = todayList.reduce((a, x) => a + txTotal(x), 0);
+    const mass = todayList.reduce((a, x) => a + txMass(x), 0);
+    const cashOut = todayList.filter((x) => x.payment === "gotowka").reduce((a, x) => a + txTotal(x), 0);
+    const kasa = 20000 - cashOut;
+    // struktura skupu dziś wg grupy materiału (wartość)
+    const byGroup = {};
+    todayList.forEach((x) => x.pos.forEach((p) => { byGroup[p.g] = (byGroup[p.g] || 0) + p.w * p.price; }));
+    const groups = Object.entries(byGroup).sort((a, b) => b[1] - a[1]);
+    const maxG = groups.length ? groups[0][1] : 1;
+    const magValue = materials.reduce((a, m) => a + (stock[m.id] || 0) * m.buy, 0);
+    return (React.createElement("div", { style: { padding: "0 16px" } },
+        React.createElement("header", { style: { paddingTop: 24, display: "flex", justifyContent: "space-between", alignItems: "center" } },
+            React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 11 } },
+                React.createElement("div", { style: { width: 42, height: 42, borderRadius: 12, background: "linear-gradient(135deg,#c8743f,#a85829)", display: "grid", placeItems: "center", boxShadow: "0 6px 16px -8px rgba(168,88,41,.8)" } },
+                    React.createElement(Recycle, { size: 22, color: "#fff" })),
+                React.createElement("div", null,
+                    React.createElement("div", { style: { fontFamily: "var(--display)", fontSize: 18, fontWeight: 800, letterSpacing: "-.02em", lineHeight: 1 } }, company.name),
+                    React.createElement("div", { style: { fontSize: 11.5, color: "var(--muted)", marginTop: 3 } },
+                        "BDO ",
+                        company.bdo,
+                        " \u00B7 dzi\u015B, ",
+                        now().getDate(),
+                        " ",
+                        PL_MON[now().getMonth()]))),
+            React.createElement("button", { onClick: () => setSetOpen(true), style: iconBtn },
+                React.createElement(Settings, { size: 18 }))),
+        React.createElement(Card, { style: { marginTop: 18, background: "linear-gradient(150deg,#2b3440,#1f262f)", border: "none", color: "#fff" } },
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start" } },
+                React.createElement("div", null,
+                    React.createElement("div", { style: { fontSize: 12.5, color: "#aeb7c2", fontWeight: 600 } }, "Wyp\u0142acono dzi\u015B (skup)"),
+                    React.createElement("div", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 34, letterSpacing: "-.02em", marginTop: 4 } }, plnShort(paid))),
+                React.createElement("div", { style: { textAlign: "right" } },
+                    React.createElement("div", { style: { fontSize: 11.5, color: "#aeb7c2" } }, "Stan kasy"),
+                    React.createElement("div", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 17, color: "#7fd1a3", marginTop: 4 } }, plnShort(kasa)))),
+            React.createElement("div", { style: { display: "flex", gap: 22, marginTop: 16, paddingTop: 14, borderTop: "1px solid rgba(255,255,255,.12)" } },
+                React.createElement("div", null,
+                    React.createElement("div", { style: { fontSize: 11.5, color: "#aeb7c2" } }, "Przyj\u0119\u0107"),
+                    React.createElement("div", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 18 } }, todayList.length)),
+                React.createElement("div", null,
+                    React.createElement("div", { style: { fontSize: 11.5, color: "#aeb7c2" } }, "Masa skupiona"),
+                    React.createElement("div", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 18 } }, kg(mass))),
+                React.createElement("div", null,
+                    React.createElement("div", { style: { fontSize: 11.5, color: "#aeb7c2" } }, "Warto\u015B\u0107 magazynu"),
+                    React.createElement("div", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 18, color: "#e6a263" } }, plnShort(magValue))))),
+        React.createElement("div", { style: sectionTitle }, "Struktura skupu \u2014 dzi\u015B"),
+        React.createElement(Card, null, groups.length === 0 ? React.createElement("div", { style: { color: "var(--muted)", fontSize: 13.5, padding: "8px 2px" } }, "Brak przyj\u0119\u0107 dzisiaj. Dodaj pierwsze \u2193") :
+            groups.map(([g, val]) => (React.createElement("div", { key: g, style: { marginBottom: 12 } },
+                React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 } },
+                    React.createElement("span", { style: { display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, fontWeight: 600 } },
+                        React.createElement("span", { style: { width: 9, height: 9, borderRadius: 3, background: C[g].color } }),
+                        C[g].label),
+                    React.createElement("span", { style: { fontFamily: "var(--mono)", fontSize: 13, fontWeight: 700 } }, plnShort(val))),
+                React.createElement(Bar, { pct: (val / maxG) * 100, color: C[g].color, h: 7 }))))),
+        React.createElement("div", { style: sectionTitle }, "Zgodno\u015B\u0107 i terminy"),
+        React.createElement(Card, { pad: 6 }, [
+            { ic: BadgeCheck, c: "var(--green)", t: "Ewidencja BDO zsynchronizowana", s: "Ostatni wpis: dziś 13:42" },
+            { ic: Scale, c: "var(--amber)", t: "Legalizacja wagi za 24 dni", s: "Termin: 30 czerwca 2026" },
+            { ic: FileText, c: "var(--copper)", t: "Sprawozdanie roczne BDO", s: "Złóż do 15 marca" },
+        ].map((r, i) => {
+            const Ic = r.ic;
+            return (React.createElement("div", { key: i, style: { display: "flex", alignItems: "center", gap: 12, padding: "12px 10px", borderBottom: i < 2 ? "1px solid var(--line)" : "none" } },
+                React.createElement("div", { style: { width: 34, height: 34, borderRadius: 9, background: r.c + "18", display: "grid", placeItems: "center" } },
+                    React.createElement(Ic, { size: 17, color: r.c })),
+                React.createElement("div", { style: { flex: 1 } },
+                    React.createElement("div", { style: { fontSize: 14, fontWeight: 600 } }, r.t),
+                    React.createElement("div", { style: { fontSize: 12, color: "var(--muted)" } }, r.s))));
+        })),
+        React.createElement("div", { style: { ...sectionTitle, display: "flex", justifyContent: "space-between" } },
+            React.createElement("span", null, "Ostatnie przyj\u0119cia"),
+            React.createElement("span", { onClick: () => setTab("tx"), style: { color: "var(--copper)", textTransform: "none", letterSpacing: 0, cursor: "pointer", fontSize: 12.5 } }, "Wszystkie \u2192")),
+        tx.slice(0, 3).map((x) => React.createElement(TxRow, { key: x.id, x: x, onClick: () => setViewDoc(x) })),
+        React.createElement("div", { style: { height: 6 } }),
+        React.createElement(Sheet, { open: setOpen, onClose: () => setSetOpen(false), title: "Dane punktu skupu" },
+            React.createElement("label", { style: label }, "Nazwa"),
+            React.createElement("input", { style: inputStyle, value: company.name, onChange: (e) => setCompany({ ...company, name: e.target.value }) }),
+            React.createElement("label", { style: label }, "NIP"),
+            React.createElement("input", { style: inputStyle, value: company.nip, onChange: (e) => setCompany({ ...company, nip: e.target.value }) }),
+            React.createElement("label", { style: label }, "Numer BDO"),
+            React.createElement("input", { style: inputStyle, value: company.bdo, onChange: (e) => setCompany({ ...company, bdo: e.target.value }) }),
+            React.createElement("label", { style: label }, "Adres"),
+            React.createElement("input", { style: inputStyle, value: company.addr, onChange: (e) => setCompany({ ...company, addr: e.target.value }) }),
+            React.createElement("button", { style: { ...btnGhost, marginTop: 16 }, onClick: () => setSetOpen(false) }, "Gotowe"))));
+}
+const fmtDateKey = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+function TxRow({ x, onClick }) {
+    const Pi = PAY[x.payment].icon;
+    return (React.createElement(Card, { pad: 13, style: { marginBottom: 9, cursor: "pointer" }, onClick: onClick },
+        React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12 } },
+            React.createElement("div", { style: { width: 40, height: 40, borderRadius: 10, background: x.kind === "FPO" ? "rgba(200,116,63,.12)" : "rgba(63,125,138,.12)", display: "grid", placeItems: "center", flexShrink: 0 } }, x.kind === "FPO" ? React.createElement(User, { size: 18, color: "var(--copper)" }) : React.createElement(Building2, { size: 18, color: "#3f7d8a" })),
+            React.createElement("div", { style: { flex: 1, minWidth: 0 } },
+                React.createElement("div", { style: { fontSize: 14.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, supplierName(x)),
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 7, marginTop: 2 } },
+                    React.createElement("span", { style: { fontFamily: "var(--mono)", fontSize: 11, color: "var(--muted)" } }, x.no),
+                    React.createElement("span", { style: { fontSize: 11, color: "var(--faint)" } },
+                        "\u00B7 ",
+                        fmtTs(x.ts),
+                        " \u00B7 ",
+                        kg(txMass(x))))),
+            React.createElement("div", { style: { textAlign: "right" } },
+                React.createElement("div", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 15 } }, plnShort(txTotal(x))),
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 4, justifyContent: "flex-end", marginTop: 2, color: "var(--faint)" } },
+                    React.createElement(Pi, { size: 12 }),
+                    React.createElement("span", { style: { fontSize: 10.5 } }, PAY[x.payment].label))))));
+}
+/* ─────────── Transakcje ─────────── */
+function Transakcje({ tx, setViewDoc }) {
+    const [f, setF] = useState("all");
+    const [q, setQ] = useState("");
+    const list = tx.filter((x) => (f === "all" || x.kind === f) && (!q.trim() || fnorm(supplierName(x)).includes(fnorm(q)) || fnorm(x.no).includes(fnorm(q))));
+    const sum = list.reduce((a, x) => a + txTotal(x), 0);
+    return (React.createElement("div", { style: { padding: "0 16px" } },
+        React.createElement("header", { style: { paddingTop: 24 } },
+            React.createElement("h1", { style: { margin: 0, fontFamily: "var(--display)", fontSize: 26, fontWeight: 800, letterSpacing: "-.02em" } }, "Transakcje"),
+            React.createElement("div", { style: { color: "var(--muted)", fontSize: 13, marginTop: 2 } },
+                list.length,
+                " dokument\u00F3w \u00B7 ",
+                plnShort(sum),
+                " \u00B7 ewidencja BDO")),
+        React.createElement("div", { style: { position: "relative", marginTop: 16 } },
+            React.createElement(Search, { size: 17, color: "var(--faint)", style: { position: "absolute", left: 13, top: "50%", transform: "translateY(-50%)" } }),
+            React.createElement("input", { style: { ...inputStyle, paddingLeft: 40 }, placeholder: "Szukaj po nazwisku / numerze", value: q, onChange: (e) => setQ(e.target.value) })),
+        React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 12 } }, [["all", "Wszystko"], ["FPO", "FPO (osoby)"], ["KPO", "KPO (firmy)"]].map(([k, l]) => (React.createElement("button", { key: k, onClick: () => setF(k), style: { padding: "8px 14px", borderRadius: 99, cursor: "pointer", fontSize: 13, fontWeight: 700, border: f === k ? "1.5px solid var(--copper)" : "1px solid var(--line2)", background: f === k ? "rgba(200,116,63,.1)" : "var(--surface)", color: f === k ? "var(--copper)" : "var(--muted)" } }, l)))),
+        React.createElement("div", { style: { marginTop: 14 } }, list.length === 0 ? React.createElement(Card, { style: { textAlign: "center", padding: 30, color: "var(--muted)" } },
+            React.createElement(Receipt, { size: 26, color: "var(--faint)", style: { marginBottom: 8 } }),
+            React.createElement("div", { style: { fontSize: 14 } }, "Brak transakcji")) :
+            list.map((x) => React.createElement(TxRow, { key: x.id, x: x, onClick: () => setViewDoc(x) })))));
+}
+/* ─────────── Cennik ─────────── */
+function Cennik({ materials, setMaterials }) {
+    const [q, setQ] = useState("");
+    const [edit, setEdit] = useState(null);
+    const [b, setB] = useState("");
+    const [s, setS] = useState("");
+    const groups = Object.keys(C);
+    const open = (m) => { setEdit(m); setB(String(m.buy)); setS(String(m.sell)); };
+    const saveEdit = () => { setMaterials((p) => p.map((m) => m.id === edit.id ? { ...m, buy: parseFloat(b) || 0, sell: parseFloat(s) || 0 } : m)); setEdit(null); };
+    const matches = (m) => !q.trim() || fnorm(m.n).includes(fnorm(q)) || C[m.g].code.includes(q.trim());
+    return (React.createElement("div", { style: { padding: "0 16px" } },
+        React.createElement("header", { style: { paddingTop: 24, display: "flex", justifyContent: "space-between", alignItems: "flex-start" } },
+            React.createElement("div", null,
+                React.createElement("h1", { style: { margin: 0, fontFamily: "var(--display)", fontSize: 26, fontWeight: 800, letterSpacing: "-.02em" } }, "Cennik"),
+                React.createElement("div", { style: { color: "var(--muted)", fontSize: 13, marginTop: 2 } }, "Ceny skupu i sprzeda\u017Cy \u00B7 z\u0142/kg")),
+            React.createElement("div", { style: { textAlign: "right", display: "flex", alignItems: "center", gap: 6, color: "var(--green)", fontSize: 11.5, fontWeight: 600, marginTop: 6 } },
+                React.createElement("span", { style: { width: 7, height: 7, borderRadius: 99, background: "var(--green)" } }),
+                "notowania: dzi\u015B 8:00")),
+        React.createElement("div", { style: { position: "relative", marginTop: 16 } },
+            React.createElement(Search, { size: 17, color: "var(--faint)", style: { position: "absolute", left: 13, top: "50%", transform: "translateY(-50%)" } }),
+            React.createElement("input", { style: { ...inputStyle, paddingLeft: 40 }, placeholder: "Szukaj materia\u0142u lub kodu (17 04\u2026)", value: q, onChange: (e) => setQ(e.target.value) })),
+        React.createElement("div", { style: { display: "flex", padding: "16px 12px 4px", fontSize: 11, color: "var(--faint)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" } },
+            React.createElement("span", { style: { flex: 1 } }, "Materia\u0142"),
+            React.createElement("span", { style: { width: 74, textAlign: "right" } }, "Skup"),
+            React.createElement("span", { style: { width: 74, textAlign: "right" } }, "Sprzeda\u017C"),
+            React.createElement("span", { style: { width: 52, textAlign: "right" } }, "Mar\u017Ca")),
+        groups.map((g) => {
+            const items = materials.filter((m) => m.g === g && matches(m));
+            if (!items.length)
+                return null;
+            return (React.createElement("div", { key: g, style: { marginBottom: 8 } },
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, margin: "12px 4px 8px" } },
+                    codeChip(g),
+                    React.createElement("span", { style: { fontFamily: "var(--display)", fontSize: 13, fontWeight: 700, color: "var(--muted)" } }, C[g].label)),
+                React.createElement(Card, { pad: 4 }, items.map((m, i) => {
+                    const marza = m.buy ? ((m.sell - m.buy) / m.buy) * 100 : 0;
+                    return (React.createElement("div", { key: m.id, onClick: () => open(m), style: { display: "flex", alignItems: "center", padding: "12px 10px", cursor: "pointer", borderBottom: i < items.length - 1 ? "1px solid var(--line)" : "none" } },
+                        React.createElement("span", { style: { flex: 1, fontSize: 14, fontWeight: 600, paddingRight: 8 } }, m.n),
+                        React.createElement("span", { style: { width: 74, textAlign: "right", fontFamily: "var(--mono)", fontSize: 13.5, fontWeight: 700 } }, m.buy.toFixed(2)),
+                        React.createElement("span", { style: { width: 74, textAlign: "right", fontFamily: "var(--mono)", fontSize: 13.5, color: "var(--muted)" } }, m.sell.toFixed(2)),
+                        React.createElement("span", { style: { width: 52, textAlign: "right", fontFamily: "var(--mono)", fontSize: 12.5, fontWeight: 700, color: marza >= 20 ? "var(--green)" : "var(--amber)" } },
+                            Math.round(marza),
+                            "%")));
+                }))));
+        }),
+        React.createElement(Sheet, { open: !!edit, onClose: () => setEdit(null), title: edit ? edit.n : "" },
+            edit && React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 6 } },
+                codeChip(edit.g),
+                React.createElement("span", { style: { fontSize: 12.5, color: "var(--muted)" } }, C[edit.g].label)),
+            React.createElement("div", { style: { display: "flex", gap: 10 } },
+                React.createElement("div", { style: { flex: 1 } },
+                    React.createElement("label", { style: label }, "Cena skupu (z\u0142/kg)"),
+                    React.createElement("input", { style: { ...inputStyle, fontFamily: "var(--mono)", fontWeight: 700, fontSize: 18 }, type: "number", inputMode: "decimal", value: b, onChange: (e) => setB(e.target.value) })),
+                React.createElement("div", { style: { flex: 1 } },
+                    React.createElement("label", { style: label }, "Cena sprzeda\u017Cy"),
+                    React.createElement("input", { style: { ...inputStyle, fontFamily: "var(--mono)", fontWeight: 700, fontSize: 18 }, type: "number", inputMode: "decimal", value: s, onChange: (e) => setS(e.target.value) }))),
+            React.createElement("div", { style: { fontSize: 12.5, color: "var(--muted)", margin: "12px 2px 0" } },
+                "Mar\u017Ca: ",
+                React.createElement("b", { style: { color: "var(--text)" } },
+                    b && s ? Math.round(((parseFloat(s) - parseFloat(b)) / parseFloat(b)) * 100) : 0,
+                    "%"),
+                " \u00B7 ",
+                b && s ? pln(parseFloat(s) - parseFloat(b)) : "—",
+                " / kg"),
+            React.createElement("button", { style: { ...btnCopper, marginTop: 16 }, onClick: saveEdit }, "Zapisz ceny"))));
+}
+/* ─────────── Magazyn ─────────── */
+function Magazyn({ materials, stock }) {
+    const rows = materials.map((m) => ({ ...m, st: stock[m.id] || 0 })).filter((m) => m.st > 0).sort((a, b) => b.st * b.buy - a.st * a.buy);
+    const totMass = rows.reduce((a, m) => a + m.st, 0);
+    const totCost = rows.reduce((a, m) => a + m.st * m.buy, 0);
+    const totSell = rows.reduce((a, m) => a + m.st * m.sell, 0);
+    const profit = totSell - totCost;
+    const maxV = rows.length ? rows[0].st * rows[0].buy : 1;
+    return (React.createElement("div", { style: { padding: "0 16px" } },
+        React.createElement("header", { style: { paddingTop: 24 } },
+            React.createElement("h1", { style: { margin: 0, fontFamily: "var(--display)", fontSize: 26, fontWeight: 800, letterSpacing: "-.02em" } }, "Magazyn"),
+            React.createElement("div", { style: { color: "var(--muted)", fontSize: 13, marginTop: 2 } },
+                kg(totMass),
+                " na stanie")),
+        React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 11, marginTop: 16 } },
+            React.createElement(Card, { pad: 14 },
+                React.createElement("div", { style: { fontSize: 12, color: "var(--muted)" } }, "Warto\u015B\u0107 (koszt skupu)"),
+                React.createElement("div", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 21, marginTop: 4 } }, plnShort(totCost))),
+            React.createElement(Card, { pad: 14 },
+                React.createElement("div", { style: { fontSize: 12, color: "var(--muted)" } }, "Potencjalny przych\u00F3d"),
+                React.createElement("div", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 21, marginTop: 4, color: "#3f7d8a" } }, plnShort(totSell)))),
+        React.createElement(Card, { style: { marginTop: 11, background: "linear-gradient(135deg,rgba(21,163,74,.1),rgba(21,163,74,.02))", border: "1px solid rgba(21,163,74,.25)" } },
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 9 } },
+                    React.createElement("div", { style: { width: 36, height: 36, borderRadius: 10, background: "rgba(21,163,74,.15)", display: "grid", placeItems: "center" } },
+                        React.createElement(TrendingUp, { size: 18, color: "var(--green)" })),
+                    React.createElement("span", { style: { fontFamily: "var(--display)", fontWeight: 700, fontSize: 15 } }, "Potencjalny zysk")),
+                React.createElement("span", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 22, color: "var(--green)" } }, plnShort(profit)))),
+        React.createElement("div", { style: sectionTitle }, "Stany wg materia\u0142u"),
+        rows.map((m) => (React.createElement(Card, { key: m.id, pad: 13, style: { marginBottom: 9 } },
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 } },
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 } },
+                    React.createElement("span", { style: { width: 9, height: 9, borderRadius: 3, background: C[m.g].color, flexShrink: 0 } }),
+                    React.createElement("span", { style: { fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, m.n)),
+                React.createElement("span", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 14.5, whiteSpace: "nowrap" } }, kg(m.st))),
+            React.createElement(Bar, { pct: (m.st * m.buy / maxV) * 100, color: C[m.g].color, h: 6 }),
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 7, fontSize: 11.5, color: "var(--muted)" } },
+                React.createElement("span", { style: { fontFamily: "var(--mono)" } },
+                    "koszt ",
+                    plnShort(m.st * m.buy)),
+                React.createElement("span", { style: { fontFamily: "var(--mono)" } },
+                    "sprzeda\u017C ",
+                    plnShort(m.st * m.sell))))))));
+}
+/* ─────────── Intake (full screen) ─────────── */
+function Intake({ materials, mm, company, onClose, commitIntake }) {
+    const [kind, setKind] = useState("FPO");
+    const [osoba, setOsoba] = useState({ imie: "", nazwisko: "", adres: "", dowod: "", scanned: false });
+    const [firma, setFirma] = useState({ nazwa: "", nip: "" });
+    const [pos, setPos] = useState([]);
+    const [payment, setPayment] = useState("gotowka");
+    const [photo, setPhoto] = useState(false);
+    const [picker, setPicker] = useState(false);
+    const [weighing, setWeighing] = useState(null);
+    const [result, setResult] = useState(null);
+    const [err, setErr] = useState("");
+    const total = pos.reduce((a, p) => a + p.w * p.price, 0);
+    const mass = pos.reduce((a, p) => a + p.w, 0);
+    const addPos = (m) => { setPos((p) => [...p, { rid: uid(), matId: m.id, n: m.n, g: m.g, w: 0, price: m.buy }]); setPicker(false); };
+    const upd = (rid, patch) => setPos((p) => p.map((x) => x.rid === rid ? { ...x, ...patch } : x));
+    const del = (rid) => setPos((p) => p.filter((x) => x.rid !== rid));
+    const weigh = (rid) => { setWeighing(rid); setTimeout(() => { upd(rid, { w: Math.round((Math.random() * 60 + 3) * 10) / 10 }); setWeighing(null); }, 750); };
+    const submit = () => {
+        if (!pos.length || mass <= 0) {
+            setErr("Dodaj co najmniej jedną pozycję z masą.");
+            return;
+        }
+        if (kind === "FPO" && (!osoba.imie.trim() || !osoba.nazwisko.trim() || !osoba.adres.trim())) {
+            setErr("Uzupełnij dane przekazującego — bez adresu nie wolno przyjąć (wymóg FPO).");
+            return;
+        }
+        if (kind === "KPO" && (!firma.nazwa.trim() || !firma.nip.trim())) {
+            setErr("Uzupełnij nazwę firmy i NIP.");
+            return;
+        }
+        const data = { kind, payment, pos: pos.map(({ rid, ...r }) => r), ...(kind === "FPO" ? { osoba } : { firma }) };
+        const t = commitIntake(data);
+        setResult(t);
+    };
+    if (result)
+        return React.createElement(DocOverlay, { tx: result, company: company, onClose: onClose, onNew: () => { setResult(null); setOsoba({ imie: "", nazwisko: "", adres: "", dowod: "", scanned: false }); setFirma({ nazwa: "", nip: "" }); setPos([]); setPhoto(false); setErr(""); }, created: true });
+    return (React.createElement("div", { style: { position: "fixed", inset: 0, zIndex: 70, background: "var(--bg)", display: "flex", flexDirection: "column", maxWidth: 480, margin: "0 auto" } },
+        React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, padding: "calc(12px + env(safe-area-inset-top)) 16px 12px", borderBottom: "1px solid var(--line)", background: "var(--surface)" } },
+            React.createElement("button", { onClick: onClose, style: iconBtn },
+                React.createElement(ChevronLeft, { size: 20 })),
+            React.createElement("div", { style: { flex: 1 } },
+                React.createElement("div", { style: { fontFamily: "var(--display)", fontSize: 18, fontWeight: 800 } }, "Nowe przyj\u0119cie"),
+                React.createElement("div", { style: { fontSize: 11.5, color: "var(--muted)" } }, kind === "FPO" ? "Formularz Przyjęcia Odpadów Metali" : "Karta Przekazania Odpadu")),
+            React.createElement("div", { style: { width: 38, height: 38, borderRadius: 10, background: "rgba(200,116,63,.12)", display: "grid", placeItems: "center" } },
+                React.createElement(Scale, { size: 19, color: "var(--copper)" }))),
+        React.createElement("div", { style: { flex: 1, overflowY: "auto", padding: "16px 16px 180px" } },
+            React.createElement("div", { style: { display: "flex", background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 13, padding: 4 } }, [["FPO", "Osoba fizyczna", User], ["KPO", "Firma", Building2]].map(([k, l, Ic]) => (React.createElement("button", { key: k, onClick: () => setKind(k), style: { flex: 1, padding: "11px", borderRadius: 10, cursor: "pointer", fontSize: 13.5, fontWeight: 700, border: "none", background: kind === k ? (k === "FPO" ? "rgba(200,116,63,.13)" : "rgba(63,125,138,.13)") : "transparent", color: kind === k ? (k === "FPO" ? "var(--copper)" : "#3f7d8a") : "var(--muted)", display: "flex", alignItems: "center", justifyContent: "center", gap: 7 } },
+                React.createElement(Ic, { size: 16 }),
+                l)))),
+            kind === "FPO" ? (React.createElement(Card, { style: { marginTop: 14 } },
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 4 } },
+                    React.createElement(ScanLine, { size: 16, color: "var(--copper)" }),
+                    React.createElement("span", { style: { fontFamily: "var(--display)", fontWeight: 700, fontSize: 14.5 } }, "Dane przekazuj\u0105cego")),
+                React.createElement("div", { style: { display: "flex", gap: 10, marginTop: 8 } },
+                    React.createElement("input", { style: inputStyle, placeholder: "Imi\u0119", value: osoba.imie, onChange: (e) => setOsoba({ ...osoba, imie: e.target.value }) }),
+                    React.createElement("input", { style: inputStyle, placeholder: "Nazwisko", value: osoba.nazwisko, onChange: (e) => setOsoba({ ...osoba, nazwisko: e.target.value }) })),
+                React.createElement("input", { style: { ...inputStyle, marginTop: 10 }, placeholder: "Adres zamieszkania (wymagany)", value: osoba.adres, onChange: (e) => setOsoba({ ...osoba, adres: e.target.value }) }),
+                React.createElement("div", { style: { display: "flex", gap: 10, marginTop: 10 } },
+                    React.createElement("input", { style: { ...inputStyle, flex: 1 }, placeholder: "Nr dowodu", value: osoba.dowod, onChange: (e) => setOsoba({ ...osoba, dowod: e.target.value }) }),
+                    React.createElement("button", { onClick: () => setOsoba({ ...osoba, scanned: true, dowod: osoba.dowod || "ABX" + Math.floor(100000 + Math.random() * 899999) }), style: { ...btnGhost, width: "auto", padding: "0 16px", display: "flex", alignItems: "center", gap: 7, color: osoba.scanned ? "var(--green)" : "var(--text)", borderColor: osoba.scanned ? "var(--green)" : "var(--line2)" } }, osoba.scanned ? React.createElement(React.Fragment, null,
+                        React.createElement(Check, { size: 16 }),
+                        " Zeskanowany") : React.createElement(React.Fragment, null,
+                        React.createElement(Camera, { size: 16 }),
+                        " Skanuj dow\u00F3d"))))) : (React.createElement(Card, { style: { marginTop: 14 } },
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 4 } },
+                    React.createElement(Building2, { size: 16, color: "#3f7d8a" }),
+                    React.createElement("span", { style: { fontFamily: "var(--display)", fontWeight: 700, fontSize: 14.5 } }, "Dane firmy (KPO z BDO)")),
+                React.createElement("input", { style: { ...inputStyle, marginTop: 8 }, placeholder: "Nazwa firmy", value: firma.nazwa, onChange: (e) => setFirma({ ...firma, nazwa: e.target.value }) }),
+                React.createElement("input", { style: { ...inputStyle, marginTop: 10 }, placeholder: "NIP", value: firma.nip, onChange: (e) => setFirma({ ...firma, nip: e.target.value }) }))),
+            React.createElement("div", { style: { ...sectionTitle, display: "flex", justifyContent: "space-between", alignItems: "center" } },
+                React.createElement("span", null, "Towar"),
+                React.createElement("span", { style: { textTransform: "none", letterSpacing: 0, color: "var(--muted)", fontWeight: 600 } },
+                    pos.length,
+                    " poz. \u00B7 ",
+                    kg(mass))),
+            pos.map((p) => {
+                const m = mm[p.matId];
+                return (React.createElement(Card, { key: p.rid, pad: 13, style: { marginBottom: 10 } },
+                    React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10 } },
+                        React.createElement("div", { style: { minWidth: 0, paddingRight: 8 } },
+                            React.createElement("div", { style: { fontSize: 14.5, fontWeight: 700 } }, p.n),
+                            React.createElement("div", { style: { marginTop: 3 } }, codeChip(p.g))),
+                        React.createElement("button", { onClick: () => del(p.rid), style: { ...iconBtn, width: 32, height: 32, border: "none", background: "transparent", color: "var(--faint)" } },
+                            React.createElement(Trash2, { size: 16 }))),
+                    React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "flex-end" } },
+                        React.createElement("div", { style: { flex: 1.3 } },
+                            React.createElement("div", { style: { fontSize: 11, color: "var(--muted)", marginBottom: 4 } }, "Masa (kg)"),
+                            React.createElement("div", { style: { display: "flex", gap: 6 } },
+                                React.createElement("input", { style: { ...inputStyle, fontFamily: "var(--mono)", fontWeight: 700, fontSize: 17, padding: "11px 12px" }, type: "number", inputMode: "decimal", value: p.w || "", placeholder: "0", onChange: (e) => upd(p.rid, { w: parseFloat(e.target.value) || 0 }) }),
+                                React.createElement("button", { onClick: () => weigh(p.rid), style: { ...iconBtn, width: 46, height: 46, background: "rgba(43,52,64,1)", color: "#fff", border: "none", flexShrink: 0 }, title: "Odczyt z wagi" }, weighing === p.rid ? React.createElement("span", { className: "spin", style: { width: 16, height: 16, border: "2px solid rgba(255,255,255,.4)", borderTopColor: "#fff", borderRadius: "50%" } }) : React.createElement(Scale, { size: 19 })))),
+                        React.createElement("div", { style: { flex: 1 } },
+                            React.createElement("div", { style: { fontSize: 11, color: "var(--muted)", marginBottom: 4 } }, "Cena z\u0142/kg"),
+                            React.createElement("input", { style: { ...inputStyle, fontFamily: "var(--mono)", fontWeight: 700, fontSize: 17, padding: "11px 12px" }, type: "number", inputMode: "decimal", value: p.price, onChange: (e) => upd(p.rid, { price: parseFloat(e.target.value) || 0 }) }))),
+                    React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 11, paddingTop: 10, borderTop: "1px solid var(--line)" } },
+                        React.createElement("span", { style: { fontSize: 12, color: "var(--muted)" } }, "Warto\u015B\u0107 pozycji"),
+                        React.createElement("span", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 16, color: "var(--copper)" } }, pln(p.w * p.price)))));
+            }),
+            React.createElement("button", { onClick: () => setPicker(true), style: { ...btnGhost, borderStyle: "dashed", color: "var(--copper)", borderColor: "rgba(200,116,63,.5)", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 } },
+                React.createElement(Plus, { size: 17 }),
+                " Dodaj pozycj\u0119 z cennika"),
+            React.createElement("div", { style: sectionTitle }, "Forma p\u0142atno\u015Bci"),
+            React.createElement("div", { style: { display: "flex", gap: 8 } }, Object.entries(PAY).map(([k, v]) => {
+                const Ic = v.icon;
+                return (React.createElement("button", { key: k, onClick: () => setPayment(k), style: { flex: 1, padding: "12px 6px", borderRadius: 12, cursor: "pointer", border: payment === k ? "1.5px solid var(--copper)" : "1px solid var(--line2)", background: payment === k ? "rgba(200,116,63,.1)" : "var(--surface)", color: payment === k ? "var(--copper)" : "var(--muted)", display: "flex", flexDirection: "column", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700 } },
+                    React.createElement(Ic, { size: 18 }),
+                    v.label));
+            })),
+            React.createElement("button", { onClick: () => setPhoto(!photo), style: { ...btnGhost, marginTop: 12, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, color: photo ? "var(--green)" : "var(--text)", borderColor: photo ? "var(--green)" : "var(--line2)" } }, photo ? React.createElement(React.Fragment, null,
+                React.createElement(Check, { size: 17 }),
+                " Zdj\u0119cie towaru dodane") : React.createElement(React.Fragment, null,
+                React.createElement(Camera, { size: 17 }),
+                " Dodaj zdj\u0119cie towaru")),
+            err && React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", marginTop: 14, padding: "11px 13px", borderRadius: 12, background: "rgba(220,38,38,.08)", border: "1px solid rgba(220,38,38,.3)", color: "var(--red)", fontSize: 12.5, fontWeight: 600 } },
+                React.createElement(AlertTriangle, { size: 16, style: { flexShrink: 0 } }),
+                err)),
+        React.createElement("div", { style: { position: "absolute", bottom: 0, left: 0, right: 0, padding: "14px 16px calc(14px + env(safe-area-inset-bottom))", background: "var(--surface)", borderTop: "1px solid var(--line)", boxShadow: "0 -8px 24px -16px rgba(0,0,0,.3)" } },
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 11 } },
+                React.createElement("span", { style: { fontSize: 13, color: "var(--muted)", fontWeight: 600 } }, "Do wyp\u0142aty"),
+                React.createElement("span", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 26, letterSpacing: "-.02em" } }, pln(total))),
+            React.createElement("button", { onClick: submit, style: btnCopper },
+                React.createElement(FileText, { size: 19 }),
+                " ",
+                kind === "FPO" ? "Wystaw FPO i wypłać" : "Zapisz i wystaw KPO")),
+        React.createElement(MaterialPicker, { open: picker, onClose: () => setPicker(false), materials: materials, onPick: addPos })));
+}
+function MaterialPicker({ open, onClose, materials, onPick }) {
+    const [q, setQ] = useState("");
+    const groups = Object.keys(C);
+    const matches = (m) => !q.trim() || fnorm(m.n).includes(fnorm(q)) || C[m.g].code.includes(q.trim());
+    return (React.createElement(Sheet, { open: open, onClose: onClose, title: "Wybierz materia\u0142" },
+        React.createElement("div", { style: { position: "relative", marginBottom: 4 } },
+            React.createElement(Search, { size: 17, color: "var(--faint)", style: { position: "absolute", left: 13, top: "50%", transform: "translateY(-50%)" } }),
+            React.createElement("input", { style: { ...inputStyle, paddingLeft: 40 }, placeholder: "Szukaj (np. mied\u017A, 17 04\u2026)", value: q, autoFocus: true, onChange: (e) => setQ(e.target.value) })),
+        React.createElement("div", { style: { maxHeight: "58vh", overflowY: "auto", margin: "8px -2px 0", padding: "0 2px" } }, groups.map((g) => {
+            const items = materials.filter((m) => m.g === g && matches(m));
+            if (!items.length)
+                return null;
+            return (React.createElement("div", { key: g },
+                React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, margin: "12px 2px 7px" } },
+                    codeChip(g),
+                    React.createElement("span", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)" } }, C[g].label)),
+                items.map((m) => (React.createElement("button", { key: m.id, onClick: () => onPick(m), style: { width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "12px 12px", marginBottom: 7, cursor: "pointer", borderRadius: 12, border: "1px solid var(--line)", background: "var(--surface)", textAlign: "left" } },
+                    React.createElement("span", { style: { width: 9, height: 9, borderRadius: 3, background: C[m.g].color, flexShrink: 0 } }),
+                    React.createElement("span", { style: { flex: 1, fontSize: 14, fontWeight: 600 } }, m.n),
+                    React.createElement("span", { style: { fontFamily: "var(--mono)", fontSize: 13.5, fontWeight: 700, color: "var(--copper)" } },
+                        m.buy.toFixed(2),
+                        " z\u0142"),
+                    React.createElement(Plus, { size: 16, color: "var(--faint)" }))))));
+        }))));
+}
+/* ─────────── Document (FPO/KPO) ─────────── */
+function DocOverlay({ tx, company, onClose, onNew, created }) {
+    const total = txTotal(tx);
+    const mass = txMass(tx);
+    return (React.createElement("div", { style: { position: "fixed", inset: 0, zIndex: 90, background: "var(--bg)", display: "flex", flexDirection: "column", maxWidth: 480, margin: "0 auto" } },
+        React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, padding: "calc(12px + env(safe-area-inset-top)) 16px 12px", borderBottom: "1px solid var(--line)", background: "var(--surface)" } },
+            React.createElement("button", { onClick: onClose, style: iconBtn },
+                React.createElement(X, { size: 19 })),
+            React.createElement("div", { style: { flex: 1, fontFamily: "var(--display)", fontSize: 17, fontWeight: 800 } }, tx.kind === "FPO" ? "Formularz FPO" : "Karta KPO"),
+            React.createElement("button", { style: { ...iconBtn, width: "auto", padding: "0 13px", gap: 7, fontSize: 13, fontWeight: 700 } },
+                React.createElement(Printer, { size: 16 }),
+                " Drukuj")),
+        React.createElement("div", { style: { flex: 1, overflowY: "auto", padding: 16 } },
+            created && (React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 11, padding: "13px 14px", borderRadius: 14, background: "rgba(21,163,74,.1)", border: "1px solid rgba(21,163,74,.3)", marginBottom: 14 } },
+                React.createElement("div", { style: { width: 38, height: 38, borderRadius: 99, background: "var(--green)", display: "grid", placeItems: "center", flexShrink: 0 } },
+                    React.createElement(Check, { size: 20, color: "#fff", strokeWidth: 3 })),
+                React.createElement("div", null,
+                    React.createElement("div", { style: { fontFamily: "var(--display)", fontWeight: 800, fontSize: 15 } }, "Przyj\u0119cie zapisane"),
+                    React.createElement("div", { style: { fontSize: 12.5, color: "var(--muted)" } }, "Dodano do ewidencji \u00B7 wpis do BDO")))),
+            React.createElement("div", { style: { background: "#fff", border: "1px solid var(--line)", borderRadius: 14, padding: 18, boxShadow: "0 10px 30px -18px rgba(0,0,0,.4)" } },
+                React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", borderBottom: "2px solid var(--text)", paddingBottom: 12 } },
+                    React.createElement("div", null,
+                        React.createElement("div", { style: { fontFamily: "var(--display)", fontWeight: 800, fontSize: 15, lineHeight: 1.15 } }, tx.kind === "FPO" ? "FORMULARZ PRZYJĘCIA ODPADÓW METALI" : "KARTA PRZEKAZANIA ODPADU"),
+                        React.createElement("div", { style: { fontFamily: "var(--mono)", fontSize: 12, color: "var(--muted)", marginTop: 5 } }, tx.no)),
+                    React.createElement("div", { style: { width: 38, height: 38, borderRadius: 9, background: "linear-gradient(135deg,#c8743f,#a85829)", display: "grid", placeItems: "center", flexShrink: 0 } },
+                        React.createElement(Recycle, { size: 20, color: "#fff" }))),
+                React.createElement("div", { style: { display: "flex", gap: 16, marginTop: 12 } },
+                    React.createElement("div", { style: { flex: 1 } },
+                        React.createElement("div", { style: docLabel }, "Przyjmuj\u0105cy"),
+                        React.createElement("div", { style: { fontSize: 12.5, fontWeight: 700 } }, company.name),
+                        React.createElement("div", { style: { fontSize: 11.5, color: "var(--muted)", lineHeight: 1.5 } },
+                            company.addr,
+                            React.createElement("br", null),
+                            "NIP ",
+                            company.nip,
+                            " \u00B7 BDO ",
+                            company.bdo)),
+                    React.createElement("div", { style: { flex: 1 } },
+                        React.createElement("div", { style: docLabel }, tx.kind === "FPO" ? "Przekazujący (os. fizyczna)" : "Przekazujący (firma)"),
+                        tx.kind === "FPO" ? (React.createElement(React.Fragment, null,
+                            React.createElement("div", { style: { fontSize: 12.5, fontWeight: 700 } },
+                                tx.osoba.imie,
+                                " ",
+                                tx.osoba.nazwisko),
+                            React.createElement("div", { style: { fontSize: 11.5, color: "var(--muted)", lineHeight: 1.5 } },
+                                tx.osoba.adres,
+                                React.createElement("br", null),
+                                "Dow\u00F3d: ",
+                                tx.osoba.dowod || "—"))) : (React.createElement(React.Fragment, null,
+                            React.createElement("div", { style: { fontSize: 12.5, fontWeight: 700 } }, tx.firma.nazwa),
+                            React.createElement("div", { style: { fontSize: 11.5, color: "var(--muted)" } },
+                                "NIP ",
+                                tx.firma.nip))))),
+                React.createElement("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 8 } },
+                    "Data: ",
+                    fmtDate(tx.ts),
+                    ", godz. ",
+                    fmtTs(tx.ts)),
+                React.createElement("div", { style: { marginTop: 14, border: "1px solid var(--line2)", borderRadius: 8, overflow: "hidden" } },
+                    React.createElement("div", { style: { display: "flex", background: "var(--surface2)", padding: "8px 10px", fontSize: 10, fontWeight: 700, color: "var(--muted)", textTransform: "uppercase", letterSpacing: ".03em" } },
+                        React.createElement("span", { style: { width: 58 } }, "Kod"),
+                        React.createElement("span", { style: { flex: 1 } }, "Rodzaj"),
+                        React.createElement("span", { style: { width: 52, textAlign: "right" } }, "Masa"),
+                        React.createElement("span", { style: { width: 50, textAlign: "right" } }, "Cena"),
+                        React.createElement("span", { style: { width: 62, textAlign: "right" } }, "Warto\u015B\u0107")),
+                    tx.pos.map((p, i) => (React.createElement("div", { key: i, style: { display: "flex", padding: "9px 10px", fontSize: 11.5, borderTop: "1px solid var(--line)", alignItems: "center" } },
+                        React.createElement("span", { style: { width: 58, fontFamily: "var(--mono)", fontSize: 10, color: C[p.g].color, fontWeight: 700 } }, C[p.g].code),
+                        React.createElement("span", { style: { flex: 1, fontWeight: 600 } }, p.n),
+                        React.createElement("span", { style: { width: 52, textAlign: "right", fontFamily: "var(--mono)" } }, p.w),
+                        React.createElement("span", { style: { width: 50, textAlign: "right", fontFamily: "var(--mono)", color: "var(--muted)" } }, p.price.toFixed(2)),
+                        React.createElement("span", { style: { width: 62, textAlign: "right", fontFamily: "var(--mono)", fontWeight: 700 } }, Math.round(p.w * p.price)))))),
+                React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12, paddingTop: 10, borderTop: "2px solid var(--text)" } },
+                    React.createElement("div", null,
+                        React.createElement("div", { style: { fontSize: 11, color: "var(--muted)" } }, "Razem masa \u00B7 p\u0142atno\u015B\u0107"),
+                        React.createElement("div", { style: { fontSize: 12.5, fontWeight: 700 } },
+                            kg(mass),
+                            " \u00B7 ",
+                            PAY[tx.payment].label)),
+                    React.createElement("div", { style: { textAlign: "right" } },
+                        React.createElement("div", { style: { fontSize: 11, color: "var(--muted)" } }, "Wyp\u0142acono"),
+                        React.createElement("div", { style: { fontFamily: "var(--mono)", fontWeight: 700, fontSize: 20 } }, pln(total)))),
+                React.createElement("div", { style: { display: "flex", justifyContent: "space-between", marginTop: 22 } },
+                    React.createElement("div", { style: { textAlign: "center", width: "45%" } },
+                        React.createElement("div", { style: { borderTop: "1px solid var(--text)", paddingTop: 5, fontSize: 10, color: "var(--muted)" } }, "Podpis przekazuj\u0105cego")),
+                    React.createElement("div", { style: { textAlign: "center", width: "45%" } },
+                        React.createElement("div", { style: { borderTop: "1px solid var(--text)", paddingTop: 5, fontSize: 10, color: "var(--muted)" } }, "Podpis przyjmuj\u0105cego"))),
+                tx.kind === "FPO" && React.createElement("div", { style: { fontSize: 9.5, color: "var(--faint)", marginTop: 12, lineHeight: 1.5 } }, "Formularz stanowi umow\u0119 kupna-sprzeda\u017Cy (PCC 2% po stronie przyjmuj\u0105cego). Dane przekazuj\u0105cego wprowadzane do ewidencji odpad\u00F3w i BDO."))),
+        React.createElement("div", { style: { padding: "12px 16px calc(12px + env(safe-area-inset-bottom))", background: "var(--surface)", borderTop: "1px solid var(--line)", display: "flex", gap: 10 } },
+            onNew && React.createElement("button", { onClick: onNew, style: { ...btnGhost, flex: 1 } }, "Nowe przyj\u0119cie"),
+            React.createElement("button", { onClick: onClose, style: { ...btnCopper, flex: 1 } }, "Gotowe"))));
+}
+const docLabel = { fontSize: 9.5, color: "var(--faint)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 3 };
+const rootBase = { background: "#eef0ec", minHeight: "100vh" };
+/* ─────────── styles ─────────── */
+const CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap');
+.sk-root{
+  --bg:#f4f5f3; --surface:#ffffff; --surface2:#f6f7f4;
+  --line:rgba(20,26,24,.09); --line2:rgba(20,26,24,.16); --track:rgba(20,26,24,.07);
+  --text:#1b1f1b; --muted:#6b7280; --faint:#9aa1a2;
+  --copper:#b5642f; --green:#15a34a; --amber:#d8902a; --red:#dc2626;
+  --display:'Archivo',sans-serif; --body:'Hanken Grotesk',sans-serif; --mono:'JetBrains Mono',monospace;
+  font-family:var(--body); color:var(--text);
+  background:
+    radial-gradient(700px 380px at 100% -5%, rgba(181,100,47,.05), transparent 70%),
+    radial-gradient(600px 360px at 0% 4%, rgba(63,125,138,.05), transparent 70%),
+    var(--bg);
+  -webkit-font-smoothing:antialiased;
+}
+*{box-sizing:border-box;}
+.sk-root button{font-family:var(--body);}
+@keyframes fade{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:translateY(0);}}
+@keyframes slideUp{from{opacity:0;transform:translateY(40px);}to{opacity:1;transform:translateY(0);}}
+@keyframes spin{to{transform:rotate(360deg);}}
+.spin{animation:spin .7s linear infinite;}
+input::placeholder{color:var(--faint);}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
+`;
+/* standalone bootstrap */
+createRoot(document.getElementById("root")).render(React.createElement(App));
+
+</script>
+</body>
+</html>
