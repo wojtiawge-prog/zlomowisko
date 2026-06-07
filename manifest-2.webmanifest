@@ -1,0 +1,17 @@
+{
+  "name": "ZŁOM-MET — Skup złomu",
+  "short_name": "ZŁOM-MET",
+  "description": "Skup złomu i metali kolorowych: przyjęcia, FPO, cennik, ewidencja i magazyn.",
+  "lang": "pl",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef0ec",
+  "theme_color": "#b5642f",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
